@@ -28,6 +28,7 @@
 
 #include "llimageworker.h"
 #include "llimagedxt.h"
+#include "lldxtcompressor.h"
 #include "threadpool.h"
 
 /*--------------------------------------------------------------------------*/
@@ -38,7 +39,8 @@ public:
                  S32 discard,
                  bool needs_aux,
                  const LLPointer<LLImageDecodeThread::Responder>& responder,
-                 U32 request_id);
+                 U32 request_id,
+                 bool allow_dxt = true);
     virtual ~ImageRequest();
 
     /*virtual*/ bool processRequest();
@@ -52,6 +54,7 @@ private:
     S32 mDiscardLevel;
     U32 mRequestId;
     bool mNeedsAux;
+    bool mAllowDXT;
     // output
     LLPointer<LLImageRaw> mDecodedImageRaw;
     LLPointer<LLImageRaw> mDecodedImageAux;
@@ -92,7 +95,8 @@ LLImageDecodeThread::handle_t LLImageDecodeThread::decodeImage(
     const LLPointer<LLImageFormatted>& image,
     S32 discard,
     bool needs_aux,
-    const LLPointer<LLImageDecodeThread::Responder>& responder)
+    const LLPointer<LLImageDecodeThread::Responder>& responder,
+    bool allow_dxt)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
 
@@ -102,7 +106,7 @@ LLImageDecodeThread::handle_t LLImageDecodeThread::decodeImage(
 
     // Instantiate the ImageRequest right in the lambda, why not?
     bool posted = mThreadPool->getQueue().post(
-        [req = ImageRequest(image, discard, needs_aux, responder, decode_id)]
+        [req = ImageRequest(image, discard, needs_aux, responder, decode_id, allow_dxt)]
         () mutable
         {
             auto done = req.processRequest();
@@ -132,10 +136,12 @@ ImageRequest::ImageRequest(const LLPointer<LLImageFormatted>& image,
                            S32 discard,
                            bool needs_aux,
                            const LLPointer<LLImageDecodeThread::Responder>& responder,
-                           U32 request_id)
+                           U32 request_id,
+                           bool allow_dxt)
     : mFormattedImage(image),
       mDiscardLevel(discard),
       mNeedsAux(needs_aux),
+      mAllowDXT(allow_dxt),
       mDecodedRaw(false),
       mDecodedAux(false),
       mResponder(responder),
@@ -205,6 +211,23 @@ bool ImageRequest::processRequest()
 
         // some decoders are removing data when task is complete and there were errors
         mDecodedRaw = done && mDecodedImageRaw->getData();
+
+        // Prism: pre-compress to DXT1/DXT5 here, off the main thread, when GPU BC7 is not in use.
+        // The raw pixels stay intact; the mip chain rides along as a sidecar.
+        if (mDecodedRaw && mAllowDXT && LLDXTCompressor::isDecodeCompressionEnabled())
+        {
+            const S32 w = mDecodedImageRaw->getWidth();
+            const S32 h = mDecodedImageRaw->getHeight();
+            const S8 c = mDecodedImageRaw->getComponents();
+            if (LLDXTCompressor::isEligible(w, h, c))
+            {
+                auto mips = LLDXTCompressor::compressMipChain(mDecodedImageRaw->getData(), w, h, c, true);
+                if (mips)
+                {
+                    mDecodedImageRaw->setCompressedMipChain(std::move(mips));
+                }
+            }
+        }
 
         // Pick up errors from decoding
         mErrorString = LLImage::getLastThreadError();

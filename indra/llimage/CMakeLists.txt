@@ -16,6 +16,7 @@ set(llimage_SOURCE_FILES
     llimagebmp.cpp
     llimage.cpp
     llimagedimensionsinfo.cpp
+    lldxtcompressor.cpp
     llimagedxt.cpp
     llimagefilter.cpp
     llimagej2c.cpp
@@ -29,6 +30,8 @@ set(llimage_SOURCE_FILES
 set(llimage_HEADER_FILES
     CMakeLists.txt
 
+    lldxtcompressor.h
+    rgbcx.h
     llimage.h
     llimagebmp.h
     llimagedimensionsinfo.h

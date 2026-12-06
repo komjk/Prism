@@ -67,6 +67,18 @@ Logs and settings: `~/Library/Application Support/Firestorm/logs/Firestorm.log`
 
 ## Known issues / next steps
 - Replace the `llprismautohide.h` stub with the real implementation.
-- Implement CPU DXT1/DXT5 compression for Mac (developer's plan) and guard the GL 4.3 compute code in `llbc7compressor.cpp`.
+- CPU DXT1/DXT5 compression is implemented (see below) but has only been smoke-tested: verify in-world for GL errors, visual quality and VRAM numbers.
 - Audit remaining Windows-only code (SSE intrinsics, `_BitScanForward`, `%APPDATA%` paths, NVIDIA-only VRAM query).
 - Proper `Prism` app naming/icon, Developer ID signing and notarization.
+
+## Async CPU DXT1/DXT5 texture compression (Mac / any GPU without BC7)
+- Active when `RenderCompressTexturesDXT` is TRUE (default), the driver exposes `GL_EXT_texture_compression_s3tc`,
+  and GPU BC7 is not usable. The log line `Texture compression mode: ...` at startup shows `GPU BC7`,
+  `Async CPU DXT1/DXT5` or `OFF`. On Windows with BC7 active the CPU path stays dormant.
+- Encoder: vendored `indra/llimage/rgbcx.h` (MIT/public domain, richgel999/bc7enc v1.12), quality level 1,
+  wrapped by `LLDXTCompressor` (`lldxtcompressor.{h,cpp}`).
+- Compression runs on the existing ImageDecode worker threads (`llimageworker.cpp`); the mip chain rides on
+  `LLImageRaw` as a sidecar and is dropped by any call that modifies the pixels.
+- `LLImageGL::setImage` uploads the chain with `glCompressedTexImage2D`; `getMipBytes()` and `scaleDown()` are
+  compressed-format aware. Normal maps, sculpts, UI/icon/thumbnail/bump textures stay uncompressed.
+- Eligible: RGB/RGBA, power-of-two, both edges >= 128. RGB -> DXT1, RGBA -> DXT5.

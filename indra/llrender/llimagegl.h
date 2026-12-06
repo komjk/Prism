@@ -127,9 +127,10 @@ public:
     bool createGLTexture() ;
     bool createGLTexture(S32 discard_level, const LLImageRaw* imageraw, S32 usename = 0, bool to_create = true,
         S32 category = sMaxCategories-1, bool defer_copy = false, LLGLuint* tex_name = nullptr);
-    bool createGLTexture(S32 discard_level, const U8* data, bool data_hasmips = false, S32 usename = 0, bool defer_copy = false, LLGLuint* tex_name = nullptr);
+    bool createGLTexture(S32 discard_level, const U8* data, bool data_hasmips = false, S32 usename = 0, bool defer_copy = false, LLGLuint* tex_name = nullptr,
+        const LLCompressedMipChain* compressed_mips = nullptr);
     void setImage(const LLImageRaw* imageraw);
-    bool setImage(const U8* data_in, bool data_hasmips = false, S32 usename = 0);
+    bool setImage(const U8* data_in, bool data_hasmips = false, S32 usename = 0, const LLCompressedMipChain* compressed_mips = nullptr);
     // *TODO: This function may not work if the textures is compressed (i.e.
     // RenderCompressTextures is 0). Partial image updates do not work on
     // compressed textures.
@@ -293,6 +294,11 @@ public:
     static LLImageGL* sDefaultGLTexture ;
     static bool sAutomatedTest;
     static bool sCompressTextures;          //use GL texture compression
+    static bool sCompressTexturesDXT;       //upload CPU-compressed DXT1/DXT5 mip chains (used when GPU BC7 is unavailable)
+    static bool isS3TCSupported();
+    // Recompute whether CPU DXT compression is active (S3TC present, setting on, GPU BC7 not in use).
+    static void updateCompressionMode();
+    bool getAllowCompression() const { return mAllowCompression; }
     static bool sCompressTexturesBC7;       //use OpenGL 4.3 GPU compute BC7 compression (>=128x128)
 #if DEBUG_MISS
     bool mMissed; // Missed on last bind?

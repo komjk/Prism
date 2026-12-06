@@ -31,6 +31,7 @@
 
 #include "llimagegl.h"
 #include "llbc7compressor.h"
+#include "lldxtcompressor.h"
 
 #include "llerror.h"
 #include "llfasttimer.h"
@@ -142,7 +143,52 @@ S32 LLImageGL::sCount                   = 0;
 F32 LLImageGL::sLastFrameTime           = 0.f;
 LLImageGL* LLImageGL::sDefaultGLTexture = NULL ;
 bool LLImageGL::sCompressTextures = false;
+#ifndef GL_COMPRESSED_RGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_RGB_S3TC_DXT1_EXT 0x83F0
+#endif
+#ifndef GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
+#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1
+#endif
+#ifndef GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
+#define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3
+#endif
+
 bool LLImageGL::sCompressTexturesBC7 = true;
+bool LLImageGL::sCompressTexturesDXT = true;
+
+namespace
+{
+    // Block-compressed internal formats we create ourselves (CPU DXT or GPU BC7).
+    inline bool is_prism_compressed_internal(S32 fmt)
+    {
+        return fmt == GL_COMPRESSED_RGB_S3TC_DXT1_EXT
+            || fmt == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
+            || fmt == GL_COMPRESSED_RGBA_BPTC_UNORM;
+    }
+}
+
+bool LLImageGL::isS3TCSupported()
+{
+    static const bool supported = gGLManager.mGLExtensions.count("GL_EXT_texture_compression_s3tc") > 0
+                               && glCompressedTexImage2D != nullptr
+                               && glGetCompressedTexImage != nullptr;
+    return supported;
+}
+
+void LLImageGL::updateCompressionMode()
+{
+    const bool bc7_active = sCompressTexturesBC7 && LLBC7Compressor::isSupported();
+    const bool dxt_active = !bc7_active && sCompressTexturesDXT && isS3TCSupported();
+    LLDXTCompressor::setDecodeCompressionEnabled(dxt_active);
+    static int sLastMode = -1;
+    const int mode = bc7_active ? 1 : (dxt_active ? 2 : 0);
+    if (mode != sLastMode)
+    {
+        sLastMode = mode;
+        LL_INFOS("RenderInit") << "Texture compression mode: "
+            << (mode == 1 ? "GPU BC7" : (mode == 2 ? "Async CPU DXT1/DXT5" : "OFF")) << LL_ENDL;
+    }
+}
 std::unordered_set<LLImageGL*> LLImageGL::sImageList;
 
 
@@ -251,6 +297,7 @@ void LLImageGL::initClass(LLWindow* window, S32 num_catagories, bool skip_analyz
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
     sSkipAnalyzeAlpha = skip_analyze_alpha;
+    updateCompressionMode();
 
     if (sScratchPBO == 0)
     {
@@ -311,6 +358,7 @@ S32 LLImageGL::dataFormatBits(S32 dataformat)
     case GL_COMPRESSED_LUMINANCE:                   return 8;
     case GL_COMPRESSED_LUMINANCE_ALPHA:             return 16;
     case GL_COMPRESSED_ALPHA:                       return 8;
+    case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:           return 4;
     case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:          return 4;
     case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:    return 4;
     case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:          return 8;
@@ -360,6 +408,7 @@ S64 LLImageGL::dataFormatBytes(S32 dataformat, S32 width, S32 height)
 {
     switch (dataformat)
     {
+    case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
     case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
     case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
     case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
@@ -383,6 +432,7 @@ S32 LLImageGL::dataFormatComponents(S32 dataformat)
 {
     switch (dataformat)
     {
+      case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:     return 3;
       case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:    return 3;
       case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT: return 3;
       case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:    return 4;
@@ -751,7 +801,7 @@ void LLImageGL::setImage(const LLImageRaw* imageraw)
     setImage(rawdata, false);
 }
 
-bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32 usename /* = 0 */)
+bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32 usename /* = 0 */, const LLCompressedMipChain* compressed_mips /* = nullptr */)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
 
@@ -861,13 +911,61 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                 }
             }
 
-            if (bc7_done)
+            // CPU DXT1/DXT5 path (OpenGL 4.1 / no GPU BC7). Never encodes on the main thread.
+            bool dxt_done = false;
+            if (!bc7_done
+                && sCompressTexturesDXT
+                && mAllowCompression
+                && !mHasExplicitFormat
+                && mUseMipMaps
+                && mTarget == GL_TEXTURE_2D
+                && !mFormatSwapBytes
+                && mFormatType == GL_UNSIGNED_BYTE
+                && (mFormatPrimary == GL_RGBA || mFormatPrimary == GL_RGB)
+                && isS3TCSupported()
+                && LLDXTCompressor::isEligible(bc7_w, bc7_h, mComponents))
+            {
+                std::shared_ptr<LLCompressedMipChain> local_chain;
+                const LLCompressedMipChain* chain = compressed_mips;
+                if (chain && (chain->base_width != bc7_w || chain->base_height != bc7_h
+                              || chain->src_components != mComponents))
+                {
+                    chain = nullptr; // stale or mismatched sidecar
+                }
+                if (!chain && !on_main_thread())
+                {
+                    local_chain = LLDXTCompressor::compressMipChain(data_in, bc7_w, bc7_h, mComponents, true);
+                    chain = local_chain.get();
+                }
+                if (chain && !chain->levels.empty())
+                {
+                    const S32 num_mips = (S32)chain->levels.size();
+                    free_cur_tex_image();
+                    for (S32 m = 0; m < num_mips; ++m)
+                    {
+                        const LLCompressedMipLevel& lvl = chain->levels[m];
+                        glCompressedTexImage2D(mTarget, m, chain->gl_internal_format, lvl.width, lvl.height, 0,
+                                               lvl.byte_size, chain->data.data() + lvl.offset);
+                    }
+                    glTexParameteri(mTarget, GL_TEXTURE_BASE_LEVEL, 0);
+                    glTexParameteri(mTarget, GL_TEXTURE_MAX_LEVEL, num_mips - 1);
+                    mFormatInternal = chain->gl_internal_format;
+                    mMipLevels = num_mips;
+                    alloc_tex_image(bc7_w, bc7_h, mFormatInternal, 1);
+                    analyzeAlpha(data_in, bc7_w, bc7_h);
+                    updatePickMask(bc7_w, bc7_h, data_in);
+                    dxt_done = true;
+                    stop_glerror();
+                }
+            }
+
+            if (bc7_done || dxt_done)
             {
                 stop_glerror();
             }
             else if (mAutoGenMips)
             {
-                if (mFormatInternal == GL_COMPRESSED_RGBA_BPTC_UNORM)
+                if (is_prism_compressed_internal(mFormatInternal))
                 {
                     mFormatInternal = (mComponents == 4) ? GL_RGBA8 : GL_RGB8;
                 }
@@ -908,6 +1006,10 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
             }
             else
             {
+                if (is_prism_compressed_internal(mFormatInternal))
+                {
+                    mFormatInternal = (mComponents == 4) ? GL_RGBA8 : GL_RGB8;
+                }
                 // Create mips by hand
                 // ~4x faster than gluBuild2DMipmaps
                 S32 width = getWidth(mCurrentDiscardLevel);
@@ -1662,10 +1764,16 @@ bool LLImageGL::createGLTexture(S32 discard_level, const LLImageRaw* imageraw, S
 
     setCategory(category);
     const U8* rawdata = imageraw->getData();
-    return createGLTexture(discard_level, rawdata, false, usename, defer_copy, tex_name);
+    // Pre-compressed DXT1/DXT5 mips (built on a decode worker) ride along with the raw image.
+    std::shared_ptr<const LLCompressedMipChain> dxt_mips;
+    if (sCompressTexturesDXT && mAllowCompression && !mHasExplicitFormat && mUseMipMaps)
+    {
+        dxt_mips = imageraw->getCompressedMipChain();
+    }
+    return createGLTexture(discard_level, rawdata, false, usename, defer_copy, tex_name, dxt_mips.get());
 }
 
-bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_hasmips, S32 usename, bool defer_copy, LLGLuint* tex_name)
+bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_hasmips, S32 usename, bool defer_copy, LLGLuint* tex_name, const LLCompressedMipChain* compressed_mips)
 // Call with void data, vmem is allocated but unitialized
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
@@ -1703,7 +1811,7 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
         {
             *tex_name = mTexName;
         }
-        return setImage(data_in, data_hasmips);
+        return setImage(data_in, data_hasmips, 0, compressed_mips);
     }
 
     GLuint old_texname = mTexName;
@@ -1737,7 +1845,7 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
 
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_TEXTURE("cglt - late setImage");
-        if (!setImage(data_in, data_hasmips, new_texname))
+        if (!setImage(data_in, data_hasmips, new_texname, compressed_mips))
         {
             return false;
         }
@@ -2105,14 +2213,16 @@ S64 LLImageGL::getMipBytes(S32 discard_level) const
     }
     S32 w = mWidth>>discard_level;
     S32 h = mHeight>>discard_level;
-    S64 res = dataFormatBytes(mFormatPrimary, w, h);
+    // Account for the true footprint of block-compressed (DXT/BC7) textures.
+    const S32 fmt = is_prism_compressed_internal(mFormatInternal) ? mFormatInternal : mFormatPrimary;
+    S64 res = dataFormatBytes(fmt, w, h);
     if (mUseMipMaps)
     {
         while (w > 1 && h > 1)
         {
             w >>= 1; if (w == 0) w = 1;
             h >>= 1; if (h == 0) h = 1;
-            res += dataFormatBytes(mFormatPrimary, w, h);
+            res += dataFormatBytes(fmt, w, h);
         }
     }
     return res;
@@ -2601,6 +2711,71 @@ bool LLImageGL::scaleDown(S32 desired_discard)
             gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
             mCurrentDiscardLevel = desired_discard;
             return true;
+        }
+        LLImageGL::deleteTextures(1, &new_tex);
+        return false;
+    }
+
+    if (mFormatInternal == GL_COMPRESSED_RGB_S3TC_DXT1_EXT || mFormatInternal == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT)
+    {
+        // Block-compressed: copy the already-compressed lower mips into a new texture.
+        // (FBO / glGenerateMipmap paths are invalid on compressed textures in GL 4.1.)
+        if (mip <= 0 || mip >= mMipLevels || !isS3TCSupported())
+        {
+            return false;
+        }
+        const S32 dst_mips = mMipLevels - mip;
+        LLGLuint new_tex = 0;
+        LLImageGL::generateTextures(1, &new_tex);
+        if (!new_tex)
+        {
+            return false;
+        }
+        const LLGLuint old_tex = mTexName;
+
+        glBindTexture(mTarget, old_tex);
+        std::vector<std::vector<U8>> mips(dst_mips);
+        std::vector<S32> mw(dst_mips), mh(dst_mips);
+        bool ok = true;
+        for (S32 m = 0; m < dst_mips && ok; ++m)
+        {
+            GLint w = 0, h = 0, size = 0, compressed = 0;
+            glGetTexLevelParameteriv(mTarget, mip + m, GL_TEXTURE_WIDTH, &w);
+            glGetTexLevelParameteriv(mTarget, mip + m, GL_TEXTURE_HEIGHT, &h);
+            glGetTexLevelParameteriv(mTarget, mip + m, GL_TEXTURE_COMPRESSED, &compressed);
+            glGetTexLevelParameteriv(mTarget, mip + m, GL_TEXTURE_COMPRESSED_IMAGE_SIZE, &size);
+            if (!compressed || w <= 0 || h <= 0 || size <= 0)
+            {
+                ok = false;
+                break;
+            }
+            mips[m].resize((size_t)size);
+            glGetCompressedTexImage(mTarget, mip + m, mips[m].data());
+            mw[m] = w;
+            mh[m] = h;
+        }
+        if (ok && glGetError() == GL_NO_ERROR)
+        {
+            glBindTexture(mTarget, new_tex);
+            for (S32 m = 0; m < dst_mips; ++m)
+            {
+                glCompressedTexImage2D(mTarget, m, mFormatInternal, mw[m], mh[m], 0, (GLsizei)mips[m].size(), mips[m].data());
+            }
+            glTexParameteri(mTarget, GL_TEXTURE_BASE_LEVEL, 0);
+            glTexParameteri(mTarget, GL_TEXTURE_MAX_LEVEL, dst_mips - 1);
+            if (glGetError() == GL_NO_ERROR)
+            {
+                free_tex_image(old_tex);
+                LLImageGL::deleteTextures(1, &old_tex);
+                mTexName = new_tex;
+                mMipLevels = dst_mips;
+                mTexOptionsDirty = true;
+                gGL.getTexUnit(0)->bind(this, false, true);
+                alloc_tex_image(desired_width, desired_height, mFormatInternal, 1);
+                gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+                mCurrentDiscardLevel = desired_discard;
+                return true;
+            }
         }
         LLImageGL::deleteTextures(1, &new_tex);
         return false;

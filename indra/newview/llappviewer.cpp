@@ -643,6 +643,15 @@ static void settings_to_globals()
     {
         bc7_ctrl->getSignal()->connect([](LLControlVariable*, const LLSD& val, const LLSD&) {
             LLImageGL::sCompressTexturesBC7 = val.asBoolean();
+            LLImageGL::updateCompressionMode();
+        });
+    }
+    LLImageGL::sCompressTexturesDXT     = gSavedSettings.getBOOL("RenderCompressTexturesDXT");
+    if (LLControlVariable* dxt_ctrl = gSavedSettings.getControl("RenderCompressTexturesDXT"))
+    {
+        dxt_ctrl->getSignal()->connect([](LLControlVariable*, const LLSD& val, const LLSD&) {
+            LLImageGL::sCompressTexturesDXT = val.asBoolean();
+            LLImageGL::updateCompressionMode();
         });
     }
     LLVOVolume::sLODFactor              = llclamp(gSavedSettings.getF32("RenderVolumeLODFactor"), 0.01f, MAX_LOD_FACTOR);

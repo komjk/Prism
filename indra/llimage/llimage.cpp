@@ -948,6 +948,7 @@ LLImageRaw::~LLImageRaw()
 // virtual
 U8* LLImageRaw::allocateData(S32 size)
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     U8* res = LLImageBase::allocateData(size);
@@ -957,6 +958,7 @@ U8* LLImageRaw::allocateData(S32 size)
 // virtual
 U8* LLImageRaw::reallocateData(S32 size)
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     U8* res = LLImageBase::reallocateData(size);
@@ -965,6 +967,7 @@ U8* LLImageRaw::reallocateData(S32 size)
 
 void LLImageRaw::releaseData()
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     LLImageBase::setSize(0, 0, 0);
@@ -974,6 +977,7 @@ void LLImageRaw::releaseData()
 // virtual
 void LLImageRaw::deleteData()
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     LLImageBase::deleteData();
@@ -981,6 +985,7 @@ void LLImageRaw::deleteData()
 
 void LLImageRaw::setDataAndSize(U8 *data, S32 width, S32 height, S8 components)
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     if(data == getData())
@@ -996,6 +1001,7 @@ void LLImageRaw::setDataAndSize(U8 *data, S32 width, S32 height, S8 components)
 
 bool LLImageRaw::resize(U16 width, U16 height, S8 components)
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     if ((getWidth() == width) && (getHeight() == height) && (getComponents() == components) && !isBufferInvalid())
@@ -1013,6 +1019,7 @@ bool LLImageRaw::resize(U16 width, U16 height, S8 components)
 bool LLImageRaw::setSubImage(U32 x_pos, U32 y_pos, U32 width, U32 height,
                              const U8 *data, U32 stride, bool reverse_y)
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     if (!getData())
@@ -1041,6 +1048,7 @@ bool LLImageRaw::setSubImage(U32 x_pos, U32 y_pos, U32 width, U32 height,
 
 void LLImageRaw::clear(U8 r, U8 g, U8 b, U8 a)
 {
+    clearCompressedMipChain();
     llassert( getComponents() <= 4 );
 
     LLImageDataLock lock(this);
@@ -1085,6 +1093,7 @@ void LLImageRaw::clear(U8 r, U8 g, U8 b, U8 a)
 // Reverses the order of the rows in the image
 void LLImageRaw::verticalFlip()
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     S32 row_bytes = getWidth() * getComponents();
@@ -1126,6 +1135,7 @@ bool LLImageRaw::checkHasTransparentPixels()
 
 bool LLImageRaw::optimizeAwayAlpha()
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     if (getComponents() == 4)
@@ -1165,6 +1175,7 @@ bool LLImageRaw::optimizeAwayAlpha()
 
 bool LLImageRaw::makeAlpha()
 {
+    clearCompressedMipChain();
     if (getComponents() == 3)
     {
         U8* data = getData();
@@ -1275,6 +1286,7 @@ inline U8 LLImageRaw::fastFractionalMult( U8 a, U8 b )
 
 void LLImageRaw::composite( const LLImageRaw* src )
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataSharedLock lockIn(src);
@@ -1321,6 +1333,7 @@ void LLImageRaw::composite( const LLImageRaw* src )
 // Src and dst can be any size.  Src has 4 components.  Dst has 3 components.
 void LLImageRaw::compositeScaled4onto3(const LLImageRaw* src)
 {
+    clearCompressedMipChain();
     LL_INFOS() << "compositeScaled4onto3" << LL_ENDL;
 
     LLImageRaw* dst = this;  // Just for clarity.
@@ -1350,6 +1363,7 @@ void LLImageRaw::compositeScaled4onto3(const LLImageRaw* src)
 // Src and dst are same size.  Src has 4 components.  Dst has 3 components.
 void LLImageRaw::compositeUnscaled4onto3( const LLImageRaw* src )
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataLock lock(this);
@@ -1411,6 +1425,7 @@ void LLImageRaw::compositeUnscaled4onto3( const LLImageRaw* src )
 
 void LLImageRaw::copyUnscaledAlphaMask( const LLImageRaw* src, const LLColor4U& fill)
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataSharedLock lockIn(src);
@@ -1443,6 +1458,7 @@ void LLImageRaw::copyUnscaledAlphaMask( const LLImageRaw* src, const LLColor4U& 
 // Fill the buffer with a constant color
 void LLImageRaw::fill( const LLColor4U& color )
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     if (isBufferInvalid())
@@ -1477,6 +1493,7 @@ void LLImageRaw::fill( const LLColor4U& color )
 
 void LLImageRaw::tint( const LLColor3& color )
 {
+    clearCompressedMipChain();
     llassert( (3 == getComponents()) || (4 == getComponents()) );
     if (isBufferInvalid())
     {
@@ -1516,6 +1533,7 @@ LLPointer<LLImageRaw> LLImageRaw::duplicate()
 // Src and dst can be any size.  Src and dst can each have 3 or 4 components.
 void LLImageRaw::copy(const LLImageRaw* src)
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataSharedLock lockIn(src);
@@ -1568,6 +1586,7 @@ void LLImageRaw::copy(const LLImageRaw* src)
 // Src and dst are same size.  Src and dst have same number of components.
 void LLImageRaw::copyUnscaled(const LLImageRaw* src)
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataLock lock(this);
@@ -1583,6 +1602,7 @@ void LLImageRaw::copyUnscaled(const LLImageRaw* src)
 // Src and dst can be any size.  Src has 3 components.  Dst has 4 components.
 void LLImageRaw::copyScaled3onto4(const LLImageRaw* src)
 {
+    clearCompressedMipChain();
     llassert( (3 == src->getComponents()) && (4 == getComponents()) );
 
     // Slow, but simple.  Optimize later if needed.
@@ -1595,6 +1615,7 @@ void LLImageRaw::copyScaled3onto4(const LLImageRaw* src)
 // Src and dst can be any size.  Src has 4 components.  Dst has 3 components.
 void LLImageRaw::copyScaled4onto3(const LLImageRaw* src)
 {
+    clearCompressedMipChain();
     llassert( (4 == src->getComponents()) && (3 == getComponents()) );
 
     // Slow, but simple.  Optimize later if needed.
@@ -1607,6 +1628,7 @@ void LLImageRaw::copyScaled4onto3(const LLImageRaw* src)
 // Src and dst are same size.  Src has 4 components.  Dst has 3 components.
 void LLImageRaw::copyUnscaled4onto3( const LLImageRaw* src )
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataLock lock(this);
@@ -1631,6 +1653,7 @@ void LLImageRaw::copyUnscaled4onto3( const LLImageRaw* src )
 // Src and dst are same size.  Src has 3 components.  Dst has 4 components.
 void LLImageRaw::copyUnscaled3onto4( const LLImageRaw* src )
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataLock lock(this);
@@ -1657,6 +1680,7 @@ void LLImageRaw::copyUnscaled3onto4( const LLImageRaw* src )
 // Src and dst can be any size.  Src and dst have same number of components.
 void LLImageRaw::copyScaled( const LLImageRaw* src )
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     LLImageDataSharedLock lockIn(src);
@@ -1703,6 +1727,7 @@ void LLImageRaw::copyScaled( const LLImageRaw* src )
 
 bool LLImageRaw::scale( S32 new_width, S32 new_height, bool scale_image_data )
 {
+    clearCompressedMipChain();
     LLImageDataLock lock(this);
 
     S32 components = getComponents();
@@ -2051,6 +2076,7 @@ void LLImageRaw::compositeRowScaled4onto3( const U8* in, U8* out, S32 in_pixel_l
 
 void LLImageRaw::addEmissive(LLImageRaw* src)
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     if (!validateSrcAndDst(__FUNCTION__, src, dst))
@@ -2076,6 +2102,7 @@ void LLImageRaw::addEmissive(LLImageRaw* src)
 
 void LLImageRaw::addEmissiveUnscaled(LLImageRaw* src)
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     llassert((3 == src->getComponents()) || (4 == src->getComponents()));
@@ -2103,6 +2130,7 @@ void LLImageRaw::addEmissiveUnscaled(LLImageRaw* src)
 
 void LLImageRaw::addEmissiveScaled(LLImageRaw* src)
 {
+    clearCompressedMipChain();
     LLImageRaw* dst = this;  // Just for clarity.
 
     llassert( (4 == src->getComponents()) && (3 == dst->getComponents()) );

@@ -28,6 +28,7 @@
 #define LL_LLIMAGE_H
 
 #include "llmutex.h"
+#include <memory>
 #include "llpointer.h"
 #include "llstring.h"
 #include "lltrace.h"
@@ -85,6 +86,7 @@ constexpr S32 HTTP_PACKET_SIZE = 1496;
 class LLImageFormatted;
 class LLImageRaw;
 class LLColor4U;
+struct LLCompressedMipChain;
 class LLColor3;
 
 typedef enum e_image_codec
@@ -343,6 +345,17 @@ protected:
     void compositeRowScaled4onto3( const U8* in, U8* out, S32 in_pixel_len, S32 out_pixel_len );
 
     static U8 fastFractionalMult(U8 a, U8 b);
+
+public:
+    // Optional pre-compressed (DXT1/DXT5) mip chain produced on a decode worker thread.
+    // The uncompressed pixels above always remain valid; any call that modifies them
+    // drops this chain so stale blocks can never be uploaded.
+    void setCompressedMipChain(std::shared_ptr<LLCompressedMipChain> chain) { mCompressedMipChain = std::move(chain); }
+    std::shared_ptr<const LLCompressedMipChain> getCompressedMipChain() const { return mCompressedMipChain; }
+    void clearCompressedMipChain() { mCompressedMipChain.reset(); }
+
+private:
+    std::shared_ptr<LLCompressedMipChain> mCompressedMipChain;
 
     void setDataAndSize(U8 *data, S32 width, S32 height, S8 components) ;
 

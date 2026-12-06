@@ -36,6 +36,7 @@
 #include "llglheaders.h"
 #include "llhost.h"
 #include "llimage.h"
+#include "lldxtcompressor.h"
 #include "llimagebmp.h"
 #include "llimagej2c.h"
 #include "llimagetga.h"
@@ -1017,6 +1018,14 @@ void LLViewerTexture::addFace(U32 ch, LLFace* facep)
     facep->setIndexInTex(ch, mNumFaces[ch]);
     mNumFaces[ch]++;
     mLastFaceListUpdateTimer.reset();
+
+    // Tangent-space normal maps band badly under DXT; keep them uncompressed when CPU DXT is the active mode.
+    if ((ch == LLRender::NORMAL_MAP || ch == LLRender::GLTF_NORMAL_MAP)
+        && LLDXTCompressor::isDecodeCompressionEnabled()
+        && mGLTexturep.notNull())
+    {
+        mGLTexturep->setAllowCompression(false);
+    }
 }
 
 //virtual
@@ -1709,6 +1718,25 @@ bool LLViewerFetchedTexture::createTexture(S32 usename/*= 0*/)
     if (!mNeedsCreateTexture)
     {
         return false;
+    }
+
+    // Safety re-check: the texture may have acquired a normal-map/sculpt role (or is UI) while its
+    // decode was in flight. In that case drop the pre-compressed DXT chain so it uploads uncompressed.
+    if (LLDXTCompressor::isDecodeCompressionEnabled() && mRawImage.notNull())
+    {
+        const bool dxt_ok = mBoostLevel != BOOST_SCULPTED
+            && mBoostLevel != BOOST_BUMP
+            && mBoostLevel != BOOST_ICON
+            && mBoostLevel != BOOST_THUMBNAIL
+            && mBoostLevel != BOOST_UI
+            && mNumFaces[LLRender::NORMAL_MAP] == 0
+            && mNumFaces[LLRender::GLTF_NORMAL_MAP] == 0
+            && mNumVolumes[LLRender::SCULPT_TEX] == 0;
+        if (!dxt_ok)
+        {
+            mRawImage->clearCompressedMipChain();
+            mGLTexturep->setAllowCompression(false);
+        }
     }
 
     bool res = mGLTexturep->createGLTexture(mRawDiscardLevel, mRawImage, usename, true, mBoostLevel);
