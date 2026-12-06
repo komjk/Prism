@@ -337,7 +337,7 @@ add_custom_target(
         DEPENDS ${third_party_targets}
 )
 
-if(DARWIN)
+if(DARWIN AND CMAKE_GENERATOR STREQUAL "Xcode")
     # Support our "@executable_path/../Resources" load path for executables
     # that end up in any of the above SHARED_LIB_STAGING_DIR_MUMBLE
     # directories.
