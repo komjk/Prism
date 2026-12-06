@@ -59,6 +59,19 @@
 #elif LL_WINDOWS
 #  include "llwindowwin32.h"
 #  define LL_GET_PROC_ADDRESS(func) LLWindowWin32::getProcAddress(func)
+#elif LL_DARWIN
+// macOS: OpenGL.framework exports core entry points (up to GL 4.1) by name.
+// Anything newer (compute, buffer storage, MDI, ...) is simply absent -> nullptr,
+// which selects the existing fallback paths.
+#  include <dlfcn.h>
+// Must look up in the framework itself: the viewer's own function-pointer globals
+// share the gl* names, so RTLD_DEFAULT would return the address of those variables.
+static void* ll_darwin_gl_proc(const char* name)
+{
+    static void* handle = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY | RTLD_LOCAL);
+    return handle ? dlsym(handle, name) : nullptr;
+}
+#  define LL_GET_PROC_ADDRESS(func) ll_darwin_gl_proc(func)
 #endif
 
 #if LL_WINDOWS

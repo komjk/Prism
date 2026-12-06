@@ -27,7 +27,7 @@
 #ifndef LL_LLGLHEADERS_H
 #define LL_LLGLHEADERS_H
 
-#if LL_WINDOWS || LL_MESA_HEADLESS || LL_SDL_WINDOW || LL_LINUX
+#if LL_WINDOWS || LL_MESA_HEADLESS || LL_SDL_WINDOW || LL_LINUX || LL_DARWIN
  //----------------------------------------------------------------------------
  // LL_WINDOWS || LL_MESA_HEADLESS || LL_SDL_WINDOW || LL_LINUX
 
@@ -37,8 +37,10 @@
 #define LL_GL_FUNC_POINTER 1
 #endif
 
- // windows gl headers depend on things like APIENTRY, so include windows.
+ #if !LL_DARWIN
+// windows gl headers depend on things like APIENTRY, so include windows.
 #include "llwin32headers.h"
+#endif
 
 // quotes so we get libraries/.../GL/ version
 #include "GL/glcorearb.h"
@@ -58,17 +60,6 @@
 #define EGL_EGL_PROTOTYPES 0
 #include "EGL/egl.h"
 #endif
-
-#elif LL_DARWIN
-//----------------------------------------------------------------------------
-// LL_DARWIN
-
-#define GL_GLEXT_LEGACY 1
-#include <OpenGL/gl3.h>
-
-#define GL_EXT_separate_specular_color 1
-#define GL_GLEXT_PROTOTYPES 1
-#include "GL/glext.h"
 
 #endif // LL_MESA_HEADLESS / LL_SDL_WINDOW // LL_LINUX / LL_WINDOWS / LL_DARWIN
 
